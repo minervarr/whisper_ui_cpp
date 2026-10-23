@@ -1,6 +1,6 @@
 # whisper_destilado
 
-Cross-platform (Linux + Windows) voice transcription app on
+Cross-platform (Linux + Windows + Android) voice transcription app on
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) with a Vulkan UI
 (vk_canvas). Record from a real device, transcribe locally (GPU via Vulkan,
 CPU fallback), inspect confidence, save as txt/srt/vtt/json.
@@ -19,6 +19,20 @@ scripts/linux/build.sh          # -> build/linux/
 ```
 scripts\windows\build.bat       # -> build\windows\
 ```
+
+**Android** (JDK + Android SDK platform 36 + NDK 29.0.14206865):
+
+```
+scripts/android/build.sh        # -> android/app/build/outputs/apk/release/
+```
+
+`--abi arm64-v8a` builds a single ABI instead of all three, `debug`
+selects `assembleDebug`, `--clean` wipes the Gradle and native build trees.
+The Android build is standalone: its CMake builds the
+`ui_min_text_size.gen.h` generator with the host compiler when no desktop
+build tree exists, so no Linux/Windows build is needed first. Release APKs
+are unsigned (there is no signing config in `android/app/build.gradle`);
+`debug` produces a debug-signed APK you can install directly.
 
 ## Model
 

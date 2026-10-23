@@ -34,21 +34,78 @@ add_subdirectory(${REPO_ROOT}/third_party/soxr ${CMAKE_BINARY_DIR}/soxr)
 # so PUBLIC linking the target alone is enough.
 add_subdirectory(${REPO_ROOT}/framework/vk_canvas/core ${CMAKE_BINARY_DIR}/vk_canvas_core)
 
-# ui_min_text_size.gen.h: app_shell's ui_metrics.hh needs this build-generated
-# header, but it cannot be regenerated under the NDK cross-compiler (the
-# min_text_size generator runs a HOST tool). It is pure font-geometry math —
-# platform-independent output — so copy the already-generated copy from an
-# existing desktop build tree, exactly as Matrix_Player's android/CMakeLists
-# does. Our desktop build always writes it to build/linux/generated/.
-set(UI_MIN_TEXT_SIZE_SRC ${REPO_ROOT}/build/linux/generated/ui_min_text_size.gen.h)
-if(NOT EXISTS ${UI_MIN_TEXT_SIZE_SRC})
-    message(FATAL_ERROR
-        "ui_min_text_size.gen.h not found (${UI_MIN_TEXT_SIZE_SRC}). "
-        "Run a desktop build first (scripts/linux/build.sh release).")
-endif()
+# ui_min_text_size.gen.h: app_shell's ui_metrics.hh includes this header, and
+# `app_shell_generate_min_text_size()` cannot produce it under the NDK
+# toolchain: its ExternalProject forwards the TARGET compilers, so the host
+# tool would be compiled for ARM. Two self-sufficient paths, in order:
+#
+#   1. reuse the header an earlier desktop build already wrote (pure
+#      font-outline geometry — identical no matter which toolchain built it);
+#   2. otherwise build min_text_size here with the HOST compiler and run it.
+#      That keeps an Android-only checkout buildable with no desktop build.
+#
+# Either way the result lands in ${CMAKE_BINARY_DIR}/generated, where
+# app_shell's include directories already point.
 set(UI_MIN_TEXT_SIZE_DIR ${CMAKE_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${UI_MIN_TEXT_SIZE_DIR})
-configure_file(${UI_MIN_TEXT_SIZE_SRC} ${UI_MIN_TEXT_SIZE_DIR}/ui_min_text_size.gen.h COPYONLY)
+set(UI_MIN_TEXT_SIZE_HEADER ${UI_MIN_TEXT_SIZE_DIR}/ui_min_text_size.gen.h)
+set(UI_MIN_TEXT_SIZE_FONT
+    ${REPO_ROOT}/assets/fonts/newcomputermodern/NewCM10-Book.otf)
+
+file(GLOB _ui_min_text_size_from_desktop
+    ${REPO_ROOT}/build/*/generated/ui_min_text_size.gen.h)
+if(_ui_min_text_size_from_desktop)
+    list(GET _ui_min_text_size_from_desktop 0 UI_MIN_TEXT_SIZE_SRC)
+    configure_file(${UI_MIN_TEXT_SIZE_SRC} ${UI_MIN_TEXT_SIZE_HEADER} COPYONLY)
+    message(STATUS "ui_min_text_size.gen.h reused from ${UI_MIN_TEXT_SIZE_SRC}")
+    add_custom_target(generate_ui_min_text_size)
+else()
+    # find_program still searches the host prefixes under the NDK toolchain
+    # (its find-root mode for programs is BOTH), but NO_CMAKE_FIND_ROOT_PATH
+    # makes that explicit and also covers toolchains that set ONLY.
+    find_program(HOST_C_COMPILER NAMES cc gcc clang cl
+        NO_CMAKE_FIND_ROOT_PATH)
+    find_program(HOST_CXX_COMPILER NAMES c++ g++ clang++ cl
+        NO_CMAKE_FIND_ROOT_PATH)
+    if(NOT HOST_C_COMPILER OR NOT HOST_CXX_COMPILER)
+        message(FATAL_ERROR
+            "No host C/C++ compiler found to build the min_text_size generator "
+            "(needed because no desktop build tree has a "
+            "ui_min_text_size.gen.h). Set CC/CXX or build the desktop app once.")
+    endif()
+
+    set(_min_text_size_install ${CMAKE_BINARY_DIR}/min-text-size-install)
+    if(WIN32)
+        set(_min_text_size_bin min_text_size.exe)
+    else()
+        set(_min_text_size_bin min_text_size)
+    endif()
+
+    include(ExternalProject)
+    ExternalProject_Add(min_text_size_android_host
+        SOURCE_DIR ${REPO_ROOT}/framework/vk_canvas/first_party/vulkan_font_engine/tools/min_text_size
+        BINARY_DIR ${CMAKE_BINARY_DIR}/min-text-size-host
+        CMAKE_ARGS
+            -G${CMAKE_GENERATOR}
+            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_C_COMPILER=${HOST_C_COMPILER}
+            -DCMAKE_CXX_COMPILER=${HOST_CXX_COMPILER}
+        INSTALL_COMMAND ${CMAKE_COMMAND} -E copy
+            <BINARY_DIR>/${_min_text_size_bin}
+            ${_min_text_size_install}/${_min_text_size_bin}
+        BUILD_BYPRODUCTS ${_min_text_size_install}/${_min_text_size_bin})
+
+    add_custom_command(
+        OUTPUT ${UI_MIN_TEXT_SIZE_HEADER}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${UI_MIN_TEXT_SIZE_DIR}
+        COMMAND ${_min_text_size_install}/${_min_text_size_bin}
+            --emit-header ${UI_MIN_TEXT_SIZE_HEADER} 0.5 512
+            ${UI_MIN_TEXT_SIZE_FONT}
+        DEPENDS min_text_size_android_host ${UI_MIN_TEXT_SIZE_FONT}
+        COMMENT "Computing minimum readable UI text size from font geometry")
+    add_custom_target(generate_ui_min_text_size
+        DEPENDS ${UI_MIN_TEXT_SIZE_HEADER})
+endif()
 
 # Shaders: the SAME list the desktop root CMakeLists compiles — the MSDF pair
 # included, because this app draws text (unlike vk_canvas's own android demo,
@@ -90,6 +147,10 @@ set(APP_SHELL_APP_NAME "whisper_destilado" CACHE STRING "" FORCE)
 set(APP_SHELL_NATIVE_APP_GLUE_DIR ${NATIVE_APP_GLUE} CACHE PATH "" FORCE)
 add_subdirectory(${REPO_ROOT}/framework/app_shell ${CMAKE_BINARY_DIR}/app_shell)
 
+# ui_metrics.cc (part of app_shell) includes the generated header above, so the
+# header has to exist before app_shell compiles.
+add_dependencies(app_shell generate_ui_min_text_size)
+
 # whisper_core: the portable app core. This is the root CMakeLists.txt's
 # definition, but with the Android capture backend (NDK AAudio) instead of
 # WASAPI/ALSA/JACK/USB — the root file's add_subdirectory chain isn't
@@ -98,6 +159,7 @@ add_subdirectory(${REPO_ROOT}/framework/app_shell ${CMAKE_BINARY_DIR}/app_shell)
 add_library(whisper_core STATIC
     ${REPO_ROOT}/core/settings.cpp
     ${REPO_ROOT}/core/model_loader.cpp
+    ${REPO_ROOT}/core/gpu_devices.cpp
     ${REPO_ROOT}/core/transcribe.cpp
     ${REPO_ROOT}/core/confidence.cpp
     ${REPO_ROOT}/core/output_format.cpp

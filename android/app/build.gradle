@@ -54,7 +54,15 @@ android {
         abi {
             enable true
             reset()
-            include "armeabi-v7a", "arm64-v8a", "x86_64"
+            // Default: every ABI the project supports. `-PwhisperAbis=arm64-v8a`
+            // (scripts/android/build.sh --abi arm64-v8a) narrows it for a
+            // single-device build.
+            def requestedAbis = project.findProperty("whisperAbis")
+            if (requestedAbis) {
+                include(*requestedAbis.split(","))
+            } else {
+                include "armeabi-v7a", "arm64-v8a", "x86_64"
+            }
             universalApk false
         }
     }
