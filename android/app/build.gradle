@@ -46,7 +46,7 @@ android {
     // its own sourceSets; this module's MainActivity subclasses it.
     sourceSets {
         main {
-            java.srcDirs += '../../framework/app_shell/platform/android/java'
+            java.srcDirs += '../../framework/vk_canvas/app_shell/platform/android/java'
         }
     }
 

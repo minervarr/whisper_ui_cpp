@@ -316,7 +316,7 @@ set(APP_SHELL_APP_NAME      "whisper_destilado"   CACHE STRING "" FORCE)
 set(APP_SHELL_WIN_CLASS     "WhisperDestiladoMain" CACHE STRING "" FORCE)
 set(APP_SHELL_WINDOW_TITLE  "whisper_destilado"   CACHE STRING "" FORCE)
 set(APP_SHELL_APP_ID        "whisper_destilado"   CACHE STRING "" FORCE)
-add_subdirectory(framework/app_shell app_shell_build)
+add_subdirectory(framework/vk_canvas/app_shell app_shell_build)
 
 # The build-time text-size floor generator needs OUR font list (it bakes the
 # worst case across the faces the app actually loads).
@@ -324,9 +324,9 @@ include(AppShellMinTextSize)
 app_shell_generate_min_text_size(
     ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/newcomputermodern/NewCM10-Book.otf)
 
-# app_shell's ui_metrics.cc includes the header that call generated; the
-# consumer owns the font list, so the consumer owns this dependency too.
-add_dependencies(app_shell generate_ui_min_text_size)
+# app_shell no longer includes the generated header: ui_metrics takes the floor
+# as an argument. An app that wants the measured constant can still include it;
+# this consumer does not, so app_shell needs no dependency on the generator.
 
 include(framework/vk_canvas/cmake/VceShaders.cmake)
 vce_compile_slang(gui_shared_shaders
@@ -334,10 +334,17 @@ vce_compile_slang(gui_shared_shaders
     ${CMAKE_CURRENT_SOURCE_DIR}/framework/vk_canvas/first_party/vulkan_font_engine/shaders_src
     composite_vert
     composite_frag
-    tiling
-    coverage
     msdf_vert
     msdf_frag
+)
+# tiling and coverage are compute shaders; Slang cannot infer the stage from
+# their signature, so they need the explicit-stage helper.
+vce_compile_slang_stage(gui_shared_compute_shaders
+    ${CMAKE_BINARY_DIR}/assets/shaders
+    ${CMAKE_CURRENT_SOURCE_DIR}/framework/vk_canvas/first_party/vulkan_font_engine/shaders_src
+    compute
+    tiling
+    coverage
 )
 vce_compile_slang(gui_shaders
     ${CMAKE_BINARY_DIR}/assets/shaders
@@ -376,7 +383,7 @@ add_executable(whisper_destilado
     ${_gui_host_sources}
 )
 add_dependencies(whisper_destilado
-    gui_shared_shaders gui_shaders generate_ui_min_text_size)
+    gui_shared_shaders gui_shared_compute_shaders gui_shaders generate_ui_min_text_size)
 
 target_link_libraries(whisper_destilado PRIVATE whisper_gui_lib)
 
@@ -413,7 +420,7 @@ if (NOT WIN32 AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_subdirectory(framework/vk_canvas/core/capture vk_canvas_capture)
 
     add_executable(whisper_ui_capture tools/ui_capture/main.cc)
-    add_dependencies(whisper_ui_capture gui_shared_shaders gui_shaders)
+    add_dependencies(whisper_ui_capture gui_shared_shaders gui_shared_compute_shaders gui_shaders)
     target_link_libraries(whisper_ui_capture PRIVATE
         whisper_gui_lib vk_canvas_capture vk_canvas_wayland)
 

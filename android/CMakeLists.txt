@@ -125,10 +125,16 @@ vce_compile_slang(compile_shared_shaders
     ${REPO_ROOT}/framework/vk_canvas/first_party/vulkan_font_engine/shaders_src
     composite_vert
     composite_frag
-    tiling
-    coverage
     msdf_vert
     msdf_frag
+)
+# Compute entry points need the explicit stage; see the desktop CMakeLists.
+vce_compile_slang_stage(compile_shared_compute_shaders
+    ${WHISPER_ANDROID_ASSET_DIR}/shaders
+    ${REPO_ROOT}/framework/vk_canvas/first_party/vulkan_font_engine/shaders_src
+    compute
+    tiling
+    coverage
 )
 vce_compile_slang(compile_vk_canvas_shaders
     ${WHISPER_ANDROID_ASSET_DIR}/shaders
@@ -145,11 +151,10 @@ vce_compile_slang(compile_vk_canvas_shaders
 # so the logcat tag stays "whisper_destilado".
 set(APP_SHELL_APP_NAME "whisper_destilado" CACHE STRING "" FORCE)
 set(APP_SHELL_NATIVE_APP_GLUE_DIR ${NATIVE_APP_GLUE} CACHE PATH "" FORCE)
-add_subdirectory(${REPO_ROOT}/framework/app_shell ${CMAKE_BINARY_DIR}/app_shell)
+add_subdirectory(${REPO_ROOT}/framework/vk_canvas/app_shell ${CMAKE_BINARY_DIR}/app_shell)
 
-# ui_metrics.cc (part of app_shell) includes the generated header above, so the
-# header has to exist before app_shell compiles.
-add_dependencies(app_shell generate_ui_min_text_size)
+# app_shell no longer includes the generated header; ui_metrics takes the floor
+# as an argument. The app does not use the constant, so no dependency is needed.
 
 # whisper_core: the portable app core. This is the root CMakeLists.txt's
 # definition, but with the Android capture backend (NDK AAudio) instead of
@@ -195,7 +200,7 @@ add_library(whisper_destilado SHARED
     ${REPO_ROOT}/framework/vk_canvas/platform/android/android_platform.cc
     ${NATIVE_APP_GLUE}/android_native_app_glue.c
 )
-add_dependencies(whisper_destilado compile_shared_shaders compile_vk_canvas_shaders)
+add_dependencies(whisper_destilado compile_shared_shaders compile_shared_compute_shaders compile_vk_canvas_shaders)
 
 target_include_directories(whisper_destilado PRIVATE
     ${NATIVE_APP_GLUE}
