@@ -79,6 +79,17 @@ If `WHISPER_EMBED_MODEL_PATH` is left empty, the first `models/*.bin|*.gguf`
 
 `whisper_destilado --selftest` runs the headless model+pipeline proof.
 
+### CLI output
+
+Transcribing a file with no output flags writes **all** formats into a folder
+beside it: `My Talk.wav` → `myTalkWAV/` containing
+`myTalkWAV.txt|srt|vtt|lrc|csv|tsv|json|json-full`. The folder name is the
+file stem in lowerCamelCase with the original extension uppercased and
+appended. An existing folder is reused and its transcript files overwritten.
+
+`-o<fmt>` writes only the chosen formats into the same folder; `--output <fmt>`
+keeps the old single-format-to-stdout behavior for pipes.
+
 ## Capture backends
 
 | Backend | OS | Path to the hardware |

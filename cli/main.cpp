@@ -20,21 +20,25 @@
 //   --best-of N      best_of candidates for the greedy pass
 //   --temperature N  sampling temperature (0..1)
 //   --temperature-inc N  fallback increment (0 disables the ladder)
-//   -o<fmt>          repeated: write one file per format beside the audio,
-//                    named <audio>.txt|srt|vtt|lrc|csv|tsv|json|json-full
+//   -o<fmt>          repeated: write only these formats into the output folder
 //   --output <fmt>   single format to stdout (pipeable; nothing else on it)
-//   --full           --output json-full + max-information settings preset
-//                    (keeps silence/music/special tokens, word split, and
-//                    per-token detail: id, p, plog, times). Also usable with
-//                    -o to apply the preset while writing your chosen formats.
+//   --full           max-information settings preset (keeps silence/music/
+//                    special tokens, word split, and per-token detail: id, p,
+//                    plog, times). It does not change the output destination.
 //   --silence-trim   cut long silent gaps before transcribing (energy VAD;
 //                    avoids whisper repetition loops; on by default)
 //   --no-silence-trim  transcribe the audio unmodified (no silence trimming)
+//
+// Default file output (no -o/--output): create a folder beside the audio named
+// lowerCamelCase(stem)+uppercase(extension), e.g. "My Talk.wav" ->
+// myTalkWAV/, and write every supported format inside it as
+// myTalkWAV.txt|srt|vtt|lrc|csv|tsv|json|json-full.
 
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -52,6 +56,7 @@
 #include "core/gpu_devices.h"
 #include "core/model_loader.h"
 #include "core/output_format.h"
+#include "core/output_paths.h"
 #include "core/settings.h"
 #include "core/transcribe.h"
 
@@ -93,14 +98,16 @@ void usage()
         "                         en grabaciones largas). Activo por defecto.\n"
         "  --no-silence-trim      Transcribe el audio tal cual, sin recortar.\n"
         "\n"
-        "Salida:\n"
-        "  -o<fmt>          Repetible: escribe un archivo por formato junto al audio,\n"
-        "                   llamado <audio>.txt|srt|vtt|lrc|csv|tsv|json|json-full.\n"
+        "Salida (por defecto):\n"
+        "  Sin flags de salida crea junto al audio una carpeta llamada\n"
+        "  <nombreEnCamelCase><EXT> (p. ej. miGrabacionWAV) y escribe dentro todos\n"
+        "  los formatos: txt, srt, vtt, lrc, csv, tsv, json y json-full.\n"
+        "  -o<fmt>          Repetible: en esa misma carpeta escribe solo los formatos\n"
+        "                   indicados (<carpeta>/<carpeta>.<fmt>).\n"
         "  --output <fmt>   Un solo formato a stdout (limpio para tuberías).\n"
-        "  --full           Atajo: --output json-full + ajustes de máxima información\n"
-        "                   (conserva tokens de silencio/música/especiales, división\n"
-        "                   por palabras y detalle token a token: id, p, plog, tiempos).\n"
-        "                   Con -o aplica el preset y escribe los formatos que elijas.\n");
+        "  --full           Ajustes de máxima información (conserva tokens de\n"
+        "                   silencio/música/especiales, división por palabras y\n"
+        "                   detalle token a token). No cambia el destino de salida.\n");
 }
 
 int list_devices()
@@ -254,18 +261,6 @@ std::shared_ptr<std::vector<float>> capture_seconds(int index, int seconds,
     return backend->take_buffer();
 }
 
-// Removes one trailing extension: /x/audio.wav -> /x/audio. Keeps the rest of
-// the path so written files land beside the source audio.
-std::string audio_stem(std::string path)
-{
-    const size_t slash = path.find_last_of("/\\");
-    const size_t dot   = path.find_last_of('.');
-    if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) {
-        path.erase(dot);
-    }
-    return path;
-}
-
 bool is_known_format(const std::string & fmt)
 {
     return fmt == "txt" || fmt == "srt" || fmt == "vtt" || fmt == "lrc" ||
@@ -283,6 +278,67 @@ std::string render_format(const std::string & fmt, const inference::Result & r)
     else if (fmt == "json")      return inference::format_json(r);
     else if (fmt == "json-full") return inference::format_json_full(r);
     return std::string();
+}
+
+const std::vector<std::string> & all_formats()
+{
+    static const std::vector<std::string> formats = {
+        "txt", "srt", "vtt", "lrc", "csv", "tsv", "json", "json-full"
+    };
+    return formats;
+}
+
+// Writes the requested formats into the folder beside the audio. The folder
+// itself is reused on repeat runs; only the transcript files are overwritten.
+bool write_output_files(const std::string & audio_path,
+                        const std::vector<std::string> & formats,
+                        const inference::Result & r)
+{
+    const std::string folder = inference::output_folder_path(audio_path);
+    std::error_code ec;
+    if (std::filesystem::exists(folder, ec)) {
+        if (ec) {
+            std::fprintf(stderr, "No se pudo comprobar la carpeta %s: %s\n",
+                         folder.c_str(), ec.message().c_str());
+            return false;
+        }
+        if (!std::filesystem::is_directory(folder, ec) || ec) {
+            std::fprintf(stderr,
+                         "No se pudo escribir en %s: existe y no es una carpeta.\n",
+                         folder.c_str());
+            return false;
+        }
+    } else {
+        std::filesystem::create_directories(folder, ec);
+        if (ec) {
+            std::fprintf(stderr, "No se pudo crear la carpeta %s: %s\n",
+                         folder.c_str(), ec.message().c_str());
+            return false;
+        }
+    }
+
+    std::fprintf(stderr, "Carpeta de salida: %s\n", folder.c_str());
+
+    bool all_ok = true;
+    for (const auto & fmt : formats) {
+        const std::string content  = render_format(fmt, r);
+        const std::string out_path = inference::output_file_path(audio_path, fmt);
+        std::ofstream f(out_path, std::ios::binary | std::ios::trunc);
+        if (!f) {
+            std::fprintf(stderr, "No se pudo escribir: %s\n", out_path.c_str());
+            all_ok = false;
+            continue;
+        }
+        f.write(content.data(), (std::streamsize) content.size());
+        f.close();
+        if (!f) {
+            std::fprintf(stderr, "Error al cerrar: %s\n", out_path.c_str());
+            all_ok = false;
+            continue;
+        }
+        std::fprintf(stderr, "Escrito: %s\n", out_path.c_str());
+    }
+    return all_ok;
 }
 
 } // namespace
@@ -347,10 +403,15 @@ int main(int argc, char ** argv)
     if (do_list) return list_devices();
     if (do_list_gpus) return list_gpus();
 
-    // Resolve output mode. --full: max-info settings preset always; in stdout
-    // mode it also defaults the format to json-full so `--full` keeps working
-    // exactly as before.
-    if (full && output_fmt.empty() && out_files.empty()) output_fmt = "json-full";
+    // Resolve output mode. --full is a transcription-settings preset only:
+    // file output still goes to the folder unless --output explicitly asks for
+    // stdout. The default folder write includes json-full, so capture tokens
+    // even when the max-info preset was not requested.
+    const bool default_file_output =
+        capture_index < 0 && output_fmt.empty() && out_files.empty();
+    bool wants_json_full = full || output_fmt == "json-full" || default_file_output;
+    for (const auto & f : out_files)
+        if (f == "json-full") wants_json_full = true;
     const bool max_info = full || output_fmt == "json-full";
 
     if (!output_fmt.empty() && !out_files.empty()) {
@@ -439,6 +500,7 @@ int main(int argc, char ** argv)
     cfg::Settings settings = cfg::Settings::fast_defaults();
     settings.language = lang;
     if (max_info) settings = settings.with_max_info_preset();
+    if (wants_json_full) settings.keep_tokens = true;
     if (word_ts) { settings.split_on_word = true; settings.keep_tokens = true; }
     if (beam_size > 0) {
         settings.beam_size       = beam_size;
@@ -470,25 +532,13 @@ int main(int argc, char ** argv)
     }
 
     // --- Output ---
-    if (!out_files.empty()) {
-        // File mode (upstream-compatible): one written file per -o, beside the
-        // audio, named <audio>.<fmt>. Diagnostics go to stderr, stdout stays
-        // clean so the transcript files are the only artifacts.
-        bool all_ok = true;
-        for (const auto & fmt : out_files) {
-            std::string content = render_format(fmt, *owned);
-            std::string out_path = audio_stem(audio_path) + "." + fmt;
-            std::ofstream f(out_path, std::ios::binary | std::ios::trunc);
-            if (!f) {
-                std::fprintf(stderr, "No se pudo escribir: %s\n", out_path.c_str());
-                all_ok = false;
-                continue;
-            }
-            f.write(content.data(), (std::streamsize) content.size());
-            f.close();
-            std::fprintf(stderr, "Escrito: %s\n", out_path.c_str());
-        }
-        return all_ok ? 0 : 1;
+    if (capture_index < 0 && output_fmt.empty()) {
+        // Folder mode (default): every format, or just the -o selection, into
+        // <audio-dir>/<lowerCamelCase-stem><EXT>/. Diagnostics go to stderr,
+        // stdout stays clean so the transcript files are the only artifacts.
+        std::vector<std::string> formats = out_files;
+        if (formats.empty()) formats = all_formats();
+        return write_output_files(audio_path, formats, *owned) ? 0 : 1;
     }
 
     if (!output_fmt.empty()) {

@@ -120,6 +120,7 @@ add_library(whisper_core STATIC
     core/transcribe.cpp
     core/confidence.cpp
     core/output_format.cpp
+    core/output_paths.cpp
     core/languages.cpp
     core/audio/capture_convert.cpp
     core/audio/file_reader.cpp
@@ -278,6 +279,7 @@ add_executable(whisper_tests
     tests/settings_test.cpp
     tests/gpu_devices_test.cpp
     tests/output_format_test.cpp
+    tests/output_paths_test.cpp
     tests/transcribe_test.cpp
     tests/event_queue_test.cpp
     tests/capture_convert_test.cpp
